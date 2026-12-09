@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 0: download the raw dataset and put it in the bronze zone of our S3 bucket.
-# Run it from a terminal inside the Onyxia service (mc is already configured there
-# with the "s3" alias).
+# Run it from a terminal inside the Onyxia service. We use the aws CLI: mc is not
+# installed on our Onyxia, but aws is, and it reads the endpoint and the temporary
+# credentials from the env variables set by Onyxia (AWS_ENDPOINT_URL, AWS_*).
 set -euo pipefail
 
 : "${S3_BUCKET:?please export S3_BUCKET=<your onyxia bucket> first}"
@@ -13,7 +14,8 @@ URL="https://media.githubusercontent.com/media/count/hackathons/master/Space/Dat
 SHA256="2caa9bec963ab78f6c508840f97d9e279bd0c8150ee06837a12778afa39fbc85"
 LOCAL_DIR="${LOCAL_DIR:-$HOME/work/raw}"
 FILE="$LOCAL_DIR/Meteorite_Landings.csv"
-TARGET="s3/$S3_BUCKET/bigdata_project/bronze/meteorite_landings/Meteorite_Landings.csv"
+TARGET="s3://$S3_BUCKET/bigdata_project/bronze/meteorite_landings/Meteorite_Landings.csv"
+ENDPOINT="${AWS_ENDPOINT_URL:-https://$AWS_S3_ENDPOINT}"
 
 mkdir -p "$LOCAL_DIR"
 
@@ -26,5 +28,5 @@ echo "$SHA256  $FILE" | sha256sum -c -
 echo "Size: $(stat -c %s "$FILE") bytes, lines: $(wc -l < "$FILE")"
 
 # bronze = raw file, we never modify it
-mc cp "$FILE" "$TARGET"
-mc ls --recursive "s3/$S3_BUCKET/bigdata_project/bronze/"
+aws s3 cp "$FILE" "$TARGET" --endpoint-url "$ENDPOINT"
+aws s3 ls --recursive --human-readable "s3://$S3_BUCKET/bigdata_project/bronze/" --endpoint-url "$ENDPOINT"

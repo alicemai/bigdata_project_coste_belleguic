@@ -1,4 +1,5 @@
 # pyspark is already installed in the Onyxia PySpark images
-duckdb==1.1.3
+# no fixed versions: our Onyxia has Python 3.14 and old pinned versions have no wheel for it
+duckdb
 pandas
 pyarrow
