@@ -1,8 +1,8 @@
 """Bronze -> Silver.
 
 Reads the raw CSV from S3 with an explicit schema, cleans it, and writes:
-  - silver/meteorites  : typed data (Parquet)
-TODO: data quality checks
+  - silver/meteorites  : clean typed data (Parquet)
+  - quarantine/...     : rows we refuse to use, with the reason (Parquet)
 
 Usage: spark-submit src/01_bronze_to_silver.py
 """
@@ -37,6 +37,9 @@ RAW_SCHEMA = StructType(
     ]
 )
 
+# The catalogue was exported in 2013, so a year after that is a typo.
+MAX_YEAR = 2013
+
 
 def main():
     spark = config.get_spark("meteorites-bronze-to-silver")
@@ -63,11 +66,55 @@ def main():
         .withColumn("_ingested_at", F.current_timestamp())
     )
 
-    clean = df
+    # ---- data quality checks -------------------------------------------------
+    # count the problems before we fix anything (numbers go in the report)
+    checks = df.select(
+        F.sum(F.col("mass_g").isNull().cast("int")).alias("mass_null"),
+        F.sum((F.col("mass_g") == 0).cast("int")).alias("mass_zero"),
+        F.sum(F.col("year").isNull().cast("int")).alias("year_null"),
+        F.sum((F.col("year") > MAX_YEAR).cast("int")).alias("year_in_future"),
+        F.sum(F.col("reclat").isNull().cast("int")).alias("coords_null"),
+        F.sum(((F.col("reclat") == 0) & (F.col("reclong") == 0)).cast("int")).alias("coords_0_0"),
+        F.sum((F.abs("reclong") > 180).cast("int")).alias("longitude_out_of_range"),
+        F.sum((F.col("nametype") == "Relict").cast("int")).alias("relict"),
+    )
+    print("data quality report (bronze):")
+    checks.show(truncate=False)
+
+    # 1. a quarantined row is kept apart with its reason, we don't just drop it
+    df = df.withColumn(
+        "reject_reason",
+        F.when(F.col("year") > MAX_YEAR, F.lit("year_after_catalogue_export"))
+        .when(F.abs("reclong") > 180, F.lit("longitude_out_of_range"))  # Meridiani Planum is on Mars!
+        .when(F.col("nametype") == "Relict", F.lit("relict_heavily_altered"))
+        .when(F.col("id").isNull(), F.lit("missing_id")),
+    )
+    quarantine = df.filter(F.col("reject_reason").isNotNull())
+    clean = df.filter(F.col("reject_reason").isNull()).drop("reject_reason")
+
+    # 2. (0,0) is "Null Island": it is a placeholder, not a real location
+    clean = clean.withColumn(
+        "has_coords",
+        F.col("reclat").isNotNull() & ~((F.col("reclat") == 0) & (F.col("reclong") == 0)),
+    )
+    clean = clean.withColumn("reclat", F.when(F.col("has_coords"), F.col("reclat"))).withColumn(
+        "reclong", F.when(F.col("has_coords"), F.col("reclong"))
+    )
+
+    # 3. mass = 0 g is impossible -> unknown
+    clean = clean.withColumn("mass_g", F.when(F.col("mass_g") > 0, F.col("mass_g")))
+
+    # 4. ids should be unique, keep one row per id just in case
+    clean = clean.dropDuplicates(["id"])
+
     clean.write.mode("overwrite").parquet(config.SILVER)
+    quarantine.write.mode("overwrite").parquet(config.QUARANTINE)
+
     n_clean = spark.read.parquet(config.SILVER).count()
-    print(f"silver rows: {n_clean}")
-    spark.read.parquet(config.SILVER).show(5)
+    n_quar = spark.read.parquet(config.QUARANTINE).count()
+    print(f"silver rows: {n_clean}, quarantine rows: {n_quar}, total: {n_clean + n_quar}")
+    spark.read.parquet(config.QUARANTINE).groupBy("reject_reason").count().show(truncate=False)
+    assert n_clean + n_quar == n_raw, "we lost rows between bronze and silver!"
     print(f"done in {time.time() - t0:.1f}s")
     spark.stop()
 
