@@ -1,0 +1,84 @@
+# Runs the whole pipeline (bronze -> silver -> gold -> verification) as a
+# Kubernetes Job in our Onyxia namespace, instead of from the VS Code terminal.
+#
+# Before applying (from the Onyxia terminal, in the repo folder):
+#   export S3_BUCKET="$KUBERNETES_NAMESPACE"
+#   eval "$(aws configure export-credentials --profile default --format env)"
+#   kubectl -n "$KUBERNETES_NAMESPACE" get resourcequota
+# The namespace needs 2 CPUs and 1536Mi of unused limits for this Job.
+# Its requests are kept below the namespace's total 1Gi memory request quota.
+#
+#   kubectl -n "$KUBERNETES_NAMESPACE" create configmap meteo-src --from-file=src/ --dry-run=client -o yaml | kubectl -n "$KUBERNETES_NAMESPACE" apply -f -
+#   kubectl -n "$KUBERNETES_NAMESPACE" create secret generic meteo-s3 \
+#     --from-literal=AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
+#     --from-literal=AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \
+#     --from-literal=AWS_SESSION_TOKEN="$AWS_SESSION_TOKEN" \
+#     --dry-run=client -o yaml | kubectl -n "$KUBERNETES_NAMESPACE" apply -f -
+#   kubectl -n "$KUBERNETES_NAMESPACE" create configmap meteo-config \
+#     --from-literal=S3_BUCKET="$S3_BUCKET" \
+#     --from-literal=AWS_S3_ENDPOINT="$AWS_S3_ENDPOINT" \
+#     --dry-run=client -o yaml | kubectl -n "$KUBERNETES_NAMESPACE" apply -f -
+#   kubectl -n "$KUBERNETES_NAMESPACE" apply -f k8s/pipeline-job.yaml
+#   kubectl -n "$KUBERNETES_NAMESPACE" logs -f job/meteorites-pipeline
+#
+# The session token expires with the Onyxia session, recreate the secret if needed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: meteorites-pipeline
+  labels:
+    app: meteorites-pipeline
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: meteorites-pipeline
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: apache/spark:3.5.3-python3
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -e
+              pip install --quiet --target /tmp/py duckdb==1.1.3 pandas
+              PY4J_ZIP=$(find /opt/spark/python/lib -maxdepth 1 -name 'py4j-*-src.zip' -print -quit)
+              test -n "$PY4J_ZIP"
+              export PYTHONPATH="/tmp/py:/opt/spark/python:$PY4J_ZIP"
+              export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
+              cp /opt/src/*.py /tmp/ && cd /tmp
+              SUBMIT="/opt/spark/bin/spark-submit --master local[2] \
+                --driver-memory 512m \
+                --conf spark.sql.shuffle.partitions=4 \
+                --conf spark.jars.ivy=/tmp/.ivy \
+                --packages org.apache.hadoop:hadoop-aws:3.3.4"
+              $SUBMIT 01_bronze_to_silver.py
+              $SUBMIT 02_silver_to_gold.py
+              python3 03_verify_duckdb.py
+          env:
+            - name: HOME
+              value: /tmp
+            - name: PYSPARK_PYTHON
+              value: python3
+          envFrom:
+            - secretRef:
+                name: meteo-s3
+            - configMapRef:
+                name: meteo-config
+          resources:
+            requests:
+              cpu: "100m"
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+          volumeMounts:
+            - name: src
+              mountPath: /opt/src
+      volumes:
+        - name: src
+          configMap:
+            name: meteo-src
