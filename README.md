@@ -45,4 +45,4 @@ Expected: **45,638 Silver + 78 quarantined = 45,716 Bronze**, then **`VERIFICATI
 
 **Restart:** rerun the failed command; Spark overwrites its output. `bash src/run_all.sh` runs steps 0–3 with the service's default Spark launch settings; `bash src/run_all.sh 2` resumes at Gold. On a memory-limited service, use the explicit commands above. Benchmark: run `src/04_benchmark.py` with the same Spark options and record your measured timings.
 
-**Optional Kubernetes execution:** setup commands and required quota are in `k8s/pipeline-job.yaml`; the Job has not yet been executed in this namespace. Numbered execution screenshots will be added to `evidence/` in the final evidence commit.
+**Optional Kubernetes execution:** setup commands and required quota are in `k8s/pipeline-job.yaml`; the Job has not yet been executed in this namespace. Numbered execution screenshots are in `evidence/` (list in `evidence/README.md`).
