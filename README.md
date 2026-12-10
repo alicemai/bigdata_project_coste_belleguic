@@ -14,7 +14,7 @@ Onyxia **Vscode-pyspark**, Bash, AWS CLI and valid S3 credentials. Tested with S
 Among meteorites found on Earth in 1970–2013, what share comes from cold (Antarctica) and hot (Sahara, Arabia) deserts? How does their median mass compare with observed falls from all years in the catalogue? The analysis describes discovery patterns in the catalogue.
 
 ## S3 paths
-Validated bucket: `user-p-belleguic-ece`. All prefixes are under `s3://$S3_BUCKET/bigdata_project/`; use your own bucket to reproduce.
+Validated buckets: `user-p-belleguic-ece` and `user-a-coste-ece` (evidence run). All prefixes are under `s3://$S3_BUCKET/bigdata_project/`; use your own bucket to reproduce.
 
 | Layer | Prefix | Format |
 |---|---|---|
